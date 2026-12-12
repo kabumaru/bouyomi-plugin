@@ -1,0 +1,113 @@
+// 17LIVE公式プラグインのコメントドックに監視スクリプトを注入し、棒読みちゃんへ転送する
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include <util/platform.h>
+#include <plugin-support.h>
+
+#include <QAction>
+#include <QDockWidget>
+#include <QMainWindow>
+#include <QPointer>
+#include <QSettings>
+#include <QTimer>
+
+#include <string>
+
+#include "qcef-widget.hpp"
+#include "watcher-js.h"
+
+OBS_DECLARE_MODULE()
+OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
+
+static QPointer<QTimer> timer;
+static bool enabled = true;
+static bool readName = true;
+static int port = 50080;
+
+static QSettings settings()
+{
+	return QSettings("obs-17live-bouyomi", "settings");
+}
+
+static QCefWidget *chatWidget()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main)
+		return nullptr;
+	auto *dock = main->findChild<QDockWidget *>("OneSevenLiveChatDock");
+	QWidget *w = dock ? dock->widget() : nullptr;
+	return (w && w->inherits("QCefWidget")) ? static_cast<QCefWidget *>(w) : nullptr;
+}
+
+static void replace(std::string &s, const std::string &from, const std::string &to)
+{
+	const auto pos = s.find(from);
+	if (pos != std::string::npos)
+		s.replace(pos, from.size(), to);
+}
+
+// 何度実行しても安全。ページ再読み込みやドック再作成に追従するため定期的に呼ぶ
+static void inject()
+{
+	QCefWidget *w = chatWidget();
+	if (!w)
+		return;
+	std::string js = WATCHER_JS;
+	replace(js, "__PORT__", std::to_string(port));
+	replace(js, "__READ_NAME__", readName ? "true" : "false");
+	replace(js, "__ENABLED__", enabled ? "true" : "false");
+	w->executeJavaScript(js);
+}
+
+static void addToggle(const char *label, const char *key, bool *value)
+{
+	auto *a = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(label));
+	a->setCheckable(true);
+	a->setChecked(*value);
+	QObject::connect(a, &QAction::toggled, [key, value](bool on) {
+		*value = on;
+		settings().setValue(key, on);
+		inject();
+	});
+}
+
+static void onEvent(enum obs_frontend_event event, void *)
+{
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING && !timer) {
+		auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+		timer = new QTimer(main);
+		QObject::connect(timer.data(), &QTimer::timeout, inject);
+		timer->start(2000);
+	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
+		delete timer.data();
+	}
+}
+
+bool obs_module_load(void)
+{
+	auto s = settings();
+	enabled = s.value("enabled", true).toBool();
+	readName = s.value("readName", true).toBool();
+	port = s.value("port", 50080).toInt();
+
+	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
+	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
+
+	auto *test = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: テスト読み上げ"));
+	QObject::connect(test, &QAction::triggered, [] {
+		inject();
+		if (QCefWidget *w = chatWidget())
+			w->executeJavaScript("window.__bouyomiSpeak && window.__bouyomiSpeak('読み上げテストです');");
+		else
+			obs_log(LOG_WARNING, "17LIVE chat dock not found");
+	});
+
+	obs_frontend_add_event_callback(onEvent, nullptr);
+	obs_log(LOG_INFO, "loaded (version %s)", PLUGIN_VERSION);
+	return true;
+}
+
+void obs_module_unload(void)
+{
+	obs_frontend_remove_event_callback(onEvent, nullptr);
+}
