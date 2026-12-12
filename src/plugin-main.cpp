@@ -23,6 +23,10 @@ static QPointer<QTimer> timer;
 static bool enabled = true;
 static bool readName = true;
 static int port = 50080;
+static bool gift = true;
+static bool poke = true;
+static bool like = true;
+static bool yell = true;
 
 static QSettings settings()
 {
@@ -56,6 +60,9 @@ static void inject()
 	replace(js, "__PORT__", std::to_string(port));
 	replace(js, "__READ_NAME__", readName ? "true" : "false");
 	replace(js, "__ENABLED__", enabled ? "true" : "false");
+	const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
+	replace(js, "__KINDS__",
+		"{gift:" + flag(gift) + ",poke:" + flag(poke) + ",like:" + flag(like) + ",yell:" + flag(yell) + "}");
 	w->executeJavaScript(js);
 }
 
@@ -89,9 +96,18 @@ bool obs_module_load(void)
 	enabled = s.value("enabled", true).toBool();
 	readName = s.value("readName", true).toBool();
 	port = s.value("port", 50080).toInt();
+	gift = s.value("gift", true).toBool();
+	poke = s.value("poke", true).toBool();
+	like = s.value("like", true).toBool();
+	yell = s.value("yell", true).toBool();
 
 	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
 	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
+
+	addToggle("17LIVE 棒読み: ギフトを読む", "gift", &gift);
+	addToggle("17LIVE 棒読み: Pokeを読む", "poke", &poke);
+	addToggle("17LIVE 棒読み: いいねを読む", "like", &like);
+	addToggle("17LIVE 棒読み: エールを読む", "yell", &yell);
 
 	auto *test = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: テスト読み上げ"));
 	QObject::connect(test, &QAction::triggered, [] {
