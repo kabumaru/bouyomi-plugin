@@ -27,6 +27,8 @@ static bool gift = true;
 static bool poke = true;
 static bool like = true;
 static bool yell = true;
+static bool join = true;
+static bool share = true;
 
 static QSettings settings()
 {
@@ -62,7 +64,8 @@ static void inject()
 	replace(js, "__ENABLED__", enabled ? "true" : "false");
 	const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
 	replace(js, "__KINDS__",
-		"{gift:" + flag(gift) + ",poke:" + flag(poke) + ",like:" + flag(like) + ",yell:" + flag(yell) + "}");
+		"{gift:" + flag(gift) + ",poke:" + flag(poke) + ",like:" + flag(like) + ",yell:" + flag(yell) + ",join:" + flag(join) +
+		",share:" + flag(share) + "}");
 	w->executeJavaScript(js);
 }
 
@@ -100,6 +103,8 @@ bool obs_module_load(void)
 	poke = s.value("poke", true).toBool();
 	like = s.value("like", true).toBool();
 	yell = s.value("yell", true).toBool();
+	join = s.value("join", true).toBool();
+	share = s.value("share", true).toBool();
 
 	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
 	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
@@ -108,6 +113,9 @@ bool obs_module_load(void)
 	addToggle("17LIVE 棒読み: Pokeを読む", "poke", &poke);
 	addToggle("17LIVE 棒読み: いいねを読む", "like", &like);
 	addToggle("17LIVE 棒読み: エールを読む", "yell", &yell);
+
+	addToggle("17LIVE 棒読み: 参加通知を読む", "join", &join);
+	addToggle("17LIVE 棒読み: シェアを読む", "share", &share);
 
 	auto *test = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: テスト読み上げ"));
 	QObject::connect(test, &QAction::triggered, [] {

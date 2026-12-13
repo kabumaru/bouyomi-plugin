@@ -36,18 +36,41 @@ static const char *WATCHER_JS = R"JS(
     } else if (p.type === 47 && c.KINDS.poke) { // Poke
       const k = p.pokeInfo;
       const me = new URLSearchParams(location.search).get('userID');
-      // 配信者自身が送ったPokeは読まない
-      if (!k?.sender || k.receiverGroup === 2 || k.sender.userID === me) return;
-      say(k.sender, k.isPokeBack ? 'Pokeを返しました' : 'Pokeしました');
+      if (!k) return;
+      const streamerSent = k.receiverGroup === 2 || (me && k.sender?.userID === me);
+      if (k.receiverGroup === 2) speak('ライバーが全員にPokeしました');
+      else if (streamerSent) {
+        const to = c.READ_NAME && k.receiver?.displayName;
+        speak(to ? `ライバーが${to}さんにPokeしました` : 'ライバーがPokeしました');
+      } else if (k.sender) say(k.sender, k.isPokeBack ? 'Pokeを返しました' : 'Pokeしました');
     } else if (p.type === 28 && c.KINDS.like) { // いいね
       const r = p.reactMsg;
       if (r?.type !== 2) return;
       say(r.userInfo || r.displayUser, 'いいねしました');
+    } else if (p.type === 18) { // 参加・シェア(シェアは本文から推定)
+      const m = p.commentMsg;
+      if (!m || m.isInvisible) return;
+      if (/シェア|共有|share|分享/i.test(m.content || '')) {
+        if (c.KINDS.share) say(m.displayUser, 'シェアしました');
+      } else if (c.KINDS.join && firstJoin(m.displayUser)) say(m.displayUser, '参加しました');
+    } else if (p.type === 27 && c.KINDS.join) { // 入室アニメーション付きの参加
+      const m = p.subscriberEnterMsg || p.enterAnimationMsg;
+      if (m && firstJoin(m)) say(m, '参加しました');
     } else if (p.type === 79 && c.KINDS.yell) { // エール(応援スコア)
       const r = p.laborReceiveRewardMsg;
       if (r?.value === undefined) return;
       say(r.userInfo, `エール、応援スコア${r.value}`);
     }
+  };
+
+  // 同じ人の参加通知が2種類届いても1回だけ読む
+  const joined = new Map();
+  const firstJoin = (user) => {
+    const key = user?.userID || user?.displayName;
+    if (!key) return false;
+    const last = joined.get(key) || 0;
+    joined.set(key, Date.now());
+    return Date.now() - last > 10000;
   };
 
   const giftName = async (giftID) => {
