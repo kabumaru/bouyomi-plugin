@@ -59,7 +59,11 @@ static const char *WATCHER_JS = R"JS(
     } else if (p.type === 79 && c.KINDS.yell) { // エール(応援スコア)
       const r = p.laborReceiveRewardMsg;
       if (r?.value === undefined) return;
-      say(r.userInfo, `エール、応援スコア${r.value}`);
+      const score = Number(r.value);
+      say(r.userInfo,
+        score === 1 ? 'エールが送られました'
+          : score === 10 ? 'フルエールが送られました'
+            : `エール、応援スコア${r.value}`);
     }
   };
 
