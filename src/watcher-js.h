@@ -60,10 +60,14 @@ static const char *WATCHER_JS = R"JS(
       const r = p.laborReceiveRewardMsg;
       if (r?.value === undefined) return;
       const score = Number(r.value);
-      say(r.userInfo,
-        score === 1 ? 'エールが送られました'
-          : score === 10 ? 'フルエールが送られました'
-            : `エール、応援スコア${r.value}`);
+      const label = score === 1 ? 'ナイスエール' : score === 10 ? 'フルエール' : '';
+      if (label) {
+        // 「Aさんがナイスエール」の形で読む(名前OFFなら「ナイスエール」のみ)
+        const name = c.READ_NAME && r.userInfo?.displayName;
+        speak(name ? `${name}さんが${label}` : label);
+      } else {
+        say(r.userInfo, `エール、応援スコア${r.value}`);
+      }
     }
   };
 
