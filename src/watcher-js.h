@@ -32,7 +32,7 @@ static const char *WATCHER_JS = R"JS(
     } else if ((p.type === 13 || p.type === 32) && c.KINDS.gift) { // ギフト・ラッキーバッグ
       const g = p.giftMsg;
       if (!g || g.isInvisible) return;
-      giftName(g.giftID).then((n) => say(g.displayUser, n ? `ギフト、${n}を贈りました` : 'ギフトを贈りました'));
+      queueGift(g);
     } else if (p.type === 47 && c.KINDS.poke) { // Poke
       const k = p.pokeInfo;
       const me = new URLSearchParams(location.search).get('userID');
@@ -75,6 +75,35 @@ static const char *WATCHER_JS = R"JS(
     const last = joined.get(key) || 0;
     joined.set(key, Date.now());
     return Date.now() - last > 10000;
+  };
+
+  // 同じ人が同じギフトを続けて送っている間は数えて、途切れたら「ギフト名+個数」をまとめて読む
+  const GIFT_WINDOW_MS = 2000; // この時間、同じギフトが来なければ「途切れた」とみなす
+  const pendingGifts = new Map();
+  const queueGift = (g) => {
+    const user = g.displayUser;
+    const key = `${user?.userID || user?.displayName || ''}|${g.giftID || ''}`;
+    let e = pendingGifts.get(key);
+    if (!e) {
+      e = { count: 0, user, name: giftName(g.giftID), timer: 0 };
+      pendingGifts.set(key, e);
+    }
+    e.count += 1;
+    clearTimeout(e.timer);
+    e.timer = setTimeout(async () => {
+      pendingGifts.delete(key);
+      const n = await e.name;
+      const what = n || 'ギフト';
+      if (e.count === 1) {
+        speak_(e.user, n ? `ギフト、${n}を贈りました` : 'ギフトを贈りました');
+      } else {
+        speak_(e.user, `ギフト、${what}を${e.count}個贈りました`);
+      }
+    }, GIFT_WINDOW_MS);
+  };
+  const speak_ = (user, action) => {
+    const name = window.__bouyomi.READ_NAME && user?.displayName;
+    speak(name ? `${name}さん、${action}` : action);
   };
 
   const giftName = async (giftID) => {
