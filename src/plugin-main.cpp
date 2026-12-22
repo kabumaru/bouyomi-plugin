@@ -6,8 +6,12 @@
 
 #include <QAction>
 #include <QDockWidget>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
 
@@ -29,10 +33,22 @@ static bool like = true;
 static bool yell = true;
 static bool join = true;
 static bool share = true;
+static bool trEn = true;
+static bool trZh = true;
+static bool trKo = true;
+static QString trUrl;
 
 static QSettings settings()
 {
 	return QSettings("obs-17live-bouyomi", "settings");
+}
+
+// Google Apps Script のウェブアプリURLだけを許可する(この文字列はスクリプトに埋め込まれる)
+static bool validUrl(const QString &url)
+{
+	static const QRegularExpression re(
+		"\\Ahttps://script\\.google\\.com/(a/)?macros/([A-Za-z0-9.-]+/)?s/[A-Za-z0-9_-]+/exec\\z");
+	return re.match(url).hasMatch();
 }
 
 static QCefWidget *chatWidget()
@@ -66,7 +82,29 @@ static void inject()
 	replace(js, "__KINDS__",
 		"{gift:" + flag(gift) + ",poke:" + flag(poke) + ",like:" + flag(like) + ",yell:" + flag(yell) + ",join:" + flag(join) +
 		",share:" + flag(share) + "}");
+	replace(js, "__TR__",
+		"{url:'" + trUrl.toStdString() + "',en:" + flag(trEn) + ",zh:" + flag(trZh) + ",ko:" + flag(trKo) + "}");
 	w->executeJavaScript(js);
+}
+
+static void editTranslateUrl()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	bool ok = false;
+	const QString url = QInputDialog::getText(main, "17LIVE 棒読み: 翻訳の設定",
+						  "Google Apps Script のウェブアプリURL(空欄にすると翻訳しません)",
+						  QLineEdit::Normal, trUrl, &ok)
+				    .trimmed();
+	if (!ok)
+		return;
+	if (!url.isEmpty() && !validUrl(url)) {
+		QMessageBox::warning(main, "17LIVE 棒読み: 翻訳の設定",
+				     "URLが正しくありません。\nhttps://script.google.com/ で始まり /exec で終わるURLを貼り付けてください。");
+		return;
+	}
+	trUrl = url;
+	settings().setValue("translateUrl", url);
+	inject();
 }
 
 static void addToggle(const char *label, const char *key, bool *value)
@@ -105,6 +143,12 @@ bool obs_module_load(void)
 	yell = s.value("yell", true).toBool();
 	join = s.value("join", true).toBool();
 	share = s.value("share", true).toBool();
+	trEn = s.value("translateEn", true).toBool();
+	trZh = s.value("translateZh", true).toBool();
+	trKo = s.value("translateKo", true).toBool();
+	trUrl = s.value("translateUrl").toString();
+	if (!validUrl(trUrl))
+		trUrl.clear();
 
 	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
 	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
@@ -116,6 +160,23 @@ bool obs_module_load(void)
 
 	addToggle("17LIVE 棒読み: 参加通知を読む", "join", &join);
 	addToggle("17LIVE 棒読み: シェアを読む", "share", &share);
+
+	addToggle("17LIVE 棒読み: 英語を日本語に翻訳", "translateEn", &trEn);
+	addToggle("17LIVE 棒読み: 中国語を日本語に翻訳", "translateZh", &trZh);
+	addToggle("17LIVE 棒読み: 韓国語を日本語に翻訳", "translateKo", &trKo);
+
+	auto *urlAction =
+		static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: 翻訳の設定(URL)..."));
+	QObject::connect(urlAction, &QAction::triggered, editTranslateUrl);
+
+	auto *trTest = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: 翻訳テスト"));
+	QObject::connect(trTest, &QAction::triggered, [] {
+		inject();
+		if (QCefWidget *w = chatWidget())
+			w->executeJavaScript("window.__bouyomiTestTranslate && window.__bouyomiTestTranslate();");
+		else
+			obs_log(LOG_WARNING, "17LIVE chat dock not found");
+	});
 
 	auto *test = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: テスト読み上げ"));
 	QObject::connect(test, &QAction::triggered, [] {
