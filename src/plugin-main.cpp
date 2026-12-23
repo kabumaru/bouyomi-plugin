@@ -11,6 +11,7 @@
 #include <QDockWidget>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPointer>
@@ -23,6 +24,7 @@
 
 #include <string>
 
+#include "app-volume.hpp"
 #include "qcef-widget.hpp"
 #include "watcher-js.h"
 
@@ -39,7 +41,9 @@ static bool like = true;
 static bool yell = true;
 static bool join = true;
 static bool share = true;
-static bool useVolume = false; // false なら棒読みちゃん側の音量に従う
+static bool useVolume = false;     // false なら音量に触らない
+static bool restoreVolume = false; // オフにした後、元の音量(100)へ戻す必要がある
+static QString volumeApps = "BouyomiChan, CeVIO";
 static int volume = 50;
 
 static QSettings settings()
@@ -78,17 +82,43 @@ static void inject()
 	replace(js, "__KINDS__",
 		"{gift:" + flag(gift) + ",poke:" + flag(poke) + ",like:" + flag(like) + ",yell:" + flag(yell) + ",join:" + flag(join) +
 		",share:" + flag(share) + "}");
-	replace(js, "__VOLUME__", std::to_string(useVolume ? volume : -1));
 	w->executeJavaScript(js);
+}
+
+static QStringList appList(const QString &text)
+{
+	QStringList apps;
+	for (const QString &part : text.split(',')) {
+		const QString name = part.trimmed();
+		if (name.size() >= 2)
+			apps << name;
+	}
+	return apps;
+}
+
+// アプリが音を出し始めてから見つかるため、定期的に呼ぶ
+static void applyVolume()
+{
+	if (useVolume) {
+		restoreVolume = true;
+		setAppVolume(appList(volumeApps), volume);
+	} else if (restoreVolume && !setAppVolume(appList(volumeApps), 100).isEmpty()) {
+		restoreVolume = false;
+		settings().setValue("restoreVolume", false);
+	}
 }
 
 static void editVolume()
 {
 	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	const bool oldUse = useVolume;
+	const int oldVolume = volume;
+	const QString oldApps = volumeApps;
+
 	QDialog dialog(main);
 	dialog.setWindowTitle("17LIVE 棒読み: 音量の設定");
 
-	auto *use = new QCheckBox("このプラグインで音量を指定する(オフなら棒読みちゃん側の音量)");
+	auto *use = new QCheckBox("読み上げの音量を変える");
 	use->setChecked(useVolume);
 	auto *slider = new QSlider(Qt::Horizontal);
 	slider->setRange(0, 100);
@@ -97,11 +127,15 @@ static void editVolume()
 	auto *spin = new QSpinBox;
 	spin->setRange(0, 100);
 	spin->setValue(volume);
+	auto *apps = new QLineEdit(volumeApps);
+	auto *status = new QLabel("「試し聞き」を押すと、音量を変えられたアプリをここに表示します。");
+	status->setWordWrap(true);
 	QObject::connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
 	QObject::connect(spin, &QSpinBox::valueChanged, slider, &QSlider::setValue);
-	const auto enable = [slider, spin](bool on) {
+	const auto enable = [slider, spin, apps](bool on) {
 		slider->setEnabled(on);
 		spin->setEnabled(on);
+		apps->setEnabled(on);
 	};
 	enable(useVolume);
 	QObject::connect(use, &QCheckBox::toggled, &dialog, enable);
@@ -110,20 +144,46 @@ static void editVolume()
 	row->addWidget(new QLabel("音量"));
 	row->addWidget(slider, 1);
 	row->addWidget(spin);
+	auto *appRow = new QHBoxLayout;
+	appRow->addWidget(new QLabel("対象アプリ"));
+	appRow->addWidget(apps, 1);
+
+	// 画面の内容をその場で反映する
+	const auto preview = [use, spin, apps] {
+		useVolume = use->isChecked();
+		volume = spin->value();
+		volumeApps = apps->text();
+	};
+	QObject::connect(spin, &QSpinBox::valueChanged, &dialog, [preview] {
+		preview();
+		applyVolume();
+	});
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 	auto *listen = buttons->addButton("試し聞き", QDialogButtonBox::ActionRole);
 	listen->setAutoDefault(false);
-	QObject::connect(listen, &QPushButton::clicked, &dialog, [use, spin, &dialog] {
+	QObject::connect(listen, &QPushButton::clicked, &dialog, [&dialog, preview, status] {
+		preview();
+		applyVolume();
 		inject();
 		QCefWidget *w = chatWidget();
 		if (!w) {
-			QMessageBox::information(&dialog, "17LIVE 棒読み", "先に17LIVEのコメント画面を開いてください。");
+			status->setText("先に17LIVEのコメント画面を開いてください。");
 			return;
 		}
-		const int v = use->isChecked() ? spin->value() : -1;
-		w->executeJavaScript("window.__bouyomiSpeak && window.__bouyomiSpeak('この音量で読み上げます', " +
-				     std::to_string(v) + ");");
+		w->executeJavaScript(
+			"window.__bouyomiSpeak && window.__bouyomiSpeak('音量のテストです。この大きさで読み上げます');");
+		status->setText("確認中...");
+		QTimer::singleShot(2000, &dialog, [status] {
+			if (!useVolume) {
+				status->setText("音量は変えていません(チェックがオフです)。");
+				return;
+			}
+			const QStringList found = setAppVolume(appList(volumeApps), volume);
+			status->setText(found.isEmpty()
+						? QString("対象アプリが見つかりません。Windowsの音量ミキサーで、読み上げ中に動くアプリの名前を確認してください。")
+						: QString("音量を変えたアプリ: ") + found.join(", "));
+		});
 	});
 	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -131,16 +191,23 @@ static void editVolume()
 	auto *layout = new QVBoxLayout(&dialog);
 	layout->addWidget(use);
 	layout->addLayout(row);
+	layout->addLayout(appRow);
+	layout->addWidget(status);
 	layout->addWidget(buttons);
 
-	if (dialog.exec() != QDialog::Accepted)
-		return;
-	useVolume = use->isChecked();
-	volume = spin->value();
+	if (dialog.exec() == QDialog::Accepted) {
+		preview();
+	} else {
+		useVolume = oldUse;
+		volume = oldVolume;
+		volumeApps = oldApps;
+	}
+	applyVolume();
 	auto s = settings();
 	s.setValue("useVolume", useVolume);
 	s.setValue("volume", volume);
-	inject();
+	s.setValue("volumeApps", volumeApps);
+	s.setValue("restoreVolume", restoreVolume);
 }
 
 static void addToggle(const char *label, const char *key, bool *value)
@@ -161,6 +228,7 @@ static void onEvent(enum obs_frontend_event event, void *)
 		auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 		timer = new QTimer(main);
 		QObject::connect(timer.data(), &QTimer::timeout, inject);
+		QObject::connect(timer.data(), &QTimer::timeout, applyVolume);
 		timer->start(2000);
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
 		delete timer.data();
@@ -181,6 +249,8 @@ bool obs_module_load(void)
 	share = s.value("share", true).toBool();
 	useVolume = s.value("useVolume", false).toBool();
 	volume = qBound(0, s.value("volume", 50).toInt(), 100);
+	volumeApps = s.value("volumeApps", volumeApps).toString();
+	restoreVolume = s.value("restoreVolume", false).toBool();
 
 	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
 	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
