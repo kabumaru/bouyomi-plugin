@@ -1,14 +1,16 @@
 #pragma once
 static const char *WATCHER_JS = R"JS(
 (() => {
-  const PORT = __PORT__, READ_NAME = __READ_NAME__, ENABLED = __ENABLED__, KINDS = __KINDS__, TR = __TR__;
-  window.__bouyomi = { PORT, READ_NAME, ENABLED, KINDS, TR };
+  const PORT = __PORT__, READ_NAME = __READ_NAME__, ENABLED = __ENABLED__, KINDS = __KINDS__, TR = __TR__, VOLUME = __VOLUME__;
+  window.__bouyomi = { PORT, READ_NAME, ENABLED, KINDS, TR, VOLUME };
   if (window.__bouyomiHooked) return;
   window.__bouyomiHooked = true;
 
-  const speak = (text) => {
+  // volume: 0~100。負の値なら指定せず、棒読みちゃん側の音量に従う
+  const speak = (text, volume = window.__bouyomi.VOLUME) => {
     const c = window.__bouyomi;
-    fetch(`http://localhost:${c.PORT}/Talk?text=${encodeURIComponent(text)}`, { mode: 'no-cors' })
+    const vol = volume >= 0 ? `&volume=${volume}` : '';
+    fetch(`http://localhost:${c.PORT}/Talk?text=${encodeURIComponent(text)}${vol}`, { mode: 'no-cors' })
       .catch((e) => console.warn('[bouyomi]', e));
   };
   window.__bouyomiSpeak = speak;

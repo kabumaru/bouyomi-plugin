@@ -5,15 +5,24 @@
 #include <plugin-support.h>
 
 #include <QAction>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QHBoxLayout>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSlider>
+#include <QSpinBox>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <string>
 
@@ -37,6 +46,8 @@ static bool trEn = true;
 static bool trZh = true;
 static bool trKo = true;
 static QString trUrl;
+static bool useVolume = false; // false なら棒読みちゃん側の音量に従う
+static int volume = 50;
 
 static QSettings settings()
 {
@@ -84,7 +95,69 @@ static void inject()
 		",share:" + flag(share) + "}");
 	replace(js, "__TR__",
 		"{url:'" + trUrl.toStdString() + "',en:" + flag(trEn) + ",zh:" + flag(trZh) + ",ko:" + flag(trKo) + "}");
+	replace(js, "__VOLUME__", std::to_string(useVolume ? volume : -1));
 	w->executeJavaScript(js);
+}
+
+static void editVolume()
+{
+	auto *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	QDialog dialog(main);
+	dialog.setWindowTitle("17LIVE 棒読み: 音量の設定");
+
+	auto *use = new QCheckBox("このプラグインで音量を指定する(オフなら棒読みちゃん側の音量)");
+	use->setChecked(useVolume);
+	auto *slider = new QSlider(Qt::Horizontal);
+	slider->setRange(0, 100);
+	slider->setMinimumWidth(260);
+	slider->setValue(volume);
+	auto *spin = new QSpinBox;
+	spin->setRange(0, 100);
+	spin->setValue(volume);
+	QObject::connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
+	QObject::connect(spin, &QSpinBox::valueChanged, slider, &QSlider::setValue);
+	const auto enable = [slider, spin](bool on) {
+		slider->setEnabled(on);
+		spin->setEnabled(on);
+	};
+	enable(useVolume);
+	QObject::connect(use, &QCheckBox::toggled, &dialog, enable);
+
+	auto *row = new QHBoxLayout;
+	row->addWidget(new QLabel("音量"));
+	row->addWidget(slider, 1);
+	row->addWidget(spin);
+
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	auto *listen = buttons->addButton("試し聞き", QDialogButtonBox::ActionRole);
+	listen->setAutoDefault(false);
+	QObject::connect(listen, &QPushButton::clicked, &dialog, [use, spin, &dialog] {
+		inject();
+		QCefWidget *w = chatWidget();
+		if (!w) {
+			QMessageBox::information(&dialog, "17LIVE 棒読み", "先に17LIVEのコメント画面を開いてください。");
+			return;
+		}
+		const int v = use->isChecked() ? spin->value() : -1;
+		w->executeJavaScript("window.__bouyomiSpeak && window.__bouyomiSpeak('この音量で読み上げます', " +
+				     std::to_string(v) + ");");
+	});
+	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+	auto *layout = new QVBoxLayout(&dialog);
+	layout->addWidget(use);
+	layout->addLayout(row);
+	layout->addWidget(buttons);
+
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+	useVolume = use->isChecked();
+	volume = spin->value();
+	auto s = settings();
+	s.setValue("useVolume", useVolume);
+	s.setValue("volume", volume);
+	inject();
 }
 
 static void editTranslateUrl()
@@ -143,6 +216,8 @@ bool obs_module_load(void)
 	yell = s.value("yell", true).toBool();
 	join = s.value("join", true).toBool();
 	share = s.value("share", true).toBool();
+	useVolume = s.value("useVolume", false).toBool();
+	volume = qBound(0, s.value("volume", 50).toInt(), 100);
 	trEn = s.value("translateEn", true).toBool();
 	trZh = s.value("translateZh", true).toBool();
 	trKo = s.value("translateKo", true).toBool();
@@ -152,6 +227,10 @@ bool obs_module_load(void)
 
 	addToggle("17LIVE 棒読み: 読み上げる", "enabled", &enabled);
 	addToggle("17LIVE 棒読み: 名前も読む", "readName", &readName);
+
+	auto *volumeAction =
+		static_cast<QAction *>(obs_frontend_add_tools_menu_qaction("17LIVE 棒読み: 音量の設定..."));
+	QObject::connect(volumeAction, &QAction::triggered, editVolume);
 
 	addToggle("17LIVE 棒読み: ギフトを読む", "gift", &gift);
 	addToggle("17LIVE 棒読み: Pokeを読む", "poke", &poke);
